@@ -43,6 +43,12 @@ h1 span{color:var(--green)}
 .expr{color:var(--muted);font-size:1.4rem;min-height:1.8rem;word-break:break-all}
 .res{color:var(--blue);font-size:2.1rem;font-weight:700;word-break:break-word}
 .res small{display:block;color:var(--muted);font-size:.85rem;font-weight:500}
+.res-row{display:flex;align-items:center;justify-content:flex-end;gap:10px}
+.res-row span{min-width:0}
+.copy{flex:none;width:42px;height:42px;border:1px solid var(--border);background:var(--key);color:var(--blue);border-radius:12px;display:grid;place-items:center;cursor:pointer;padding:0;touch-action:manipulation}
+.copy:disabled{opacity:.4;cursor:default}
+.copy.ok{color:var(--green);border-color:var(--green)}
+.copy svg{width:20px;height:20px}
 .keys{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
 .k{border:1px solid var(--border);background:var(--key);color:var(--text);border-radius:14px;padding:0;height:58px;font-size:1.4rem;font-weight:600;cursor:pointer;touch-action:manipulation}
 .k:active{transform:scale(.96)}
@@ -73,7 +79,7 @@ h1 span{color:var(--green)}
 
   <section class="screen" aria-live="polite">
     <div class="expr" id="expr"></div>
-    <div class="res"><small id="res-label">Resultado en bolívares</small><span id="res">0,00 Bs</span></div>
+    <div class="res"><small id="res-label">Resultado en bolívares</small><div class="res-row"><span id="res">0,00 Bs</span><button class="copy" id="copy" type="button" aria-label="Copiar monto en bolívares" title="Copiar monto" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg></button></div></div>
   </section>
 
   <div class="keys" id="keys"></div>
@@ -87,7 +93,7 @@ h1 span{color:var(--green)}
     get:function(k){try{return localStorage.getItem(k)}catch(e){return null}},
     set:function(k,v){try{localStorage.setItem(k,v)}catch(e){}}
   };
-  var cur='usd', expr='';
+  var cur='usd', expr='', copyVal='';
   var rates={usd:store.get('rate_usd')||'', eur:store.get('rate_eur')||''};
   var names={usd:'dólar',eur:'euro'};
 
@@ -128,16 +134,24 @@ h1 span{color:var(--green)}
     for(var i=close;i<open;i++)s+=')';
     try{var v=Function('"use strict";return ('+s+')')();return typeof v==='number'&&isFinite(v)?v:NaN}catch(x){return NaN}
   }
-  function pretty(e){return e.replace(/\*/g,'×').replace(/\//g,'÷').replace(/-/g,'−')}
+  function pretty(e){
+    return e.replace(/\d+(?:\.\d*)?/g,function(n){
+      var p=n.split('.');
+      var i=p[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.');
+      return p.length>1?i+','+p[1]:i;
+    }).replace(/\*/g,'×').replace(/\//g,'÷').replace(/-/g,'−');
+  }
 
   /* Pantalla */
   function render(){
     $('expr').textContent=pretty(expr)||'0';
     var v=evaluate(expr), r=parseRateLoose(rates[cur]);
     $('res-label').textContent='Resultado en bolívares ('+names[cur]+')';
+    copyVal='';
     if(isNaN(r)||r<=0){$('res').textContent='Ingresa la tasa'}
     else if(isNaN(v)){$('res').textContent='0,00 Bs'}
-    else{$('res').textContent=fmt(v*r)+' Bs'}
+    else{copyVal=fmt(v*r);$('res').textContent=copyVal+' Bs'}
+    $('copy').disabled=!copyVal;
   }
   function selectTab(c){
     cur=c;
@@ -163,7 +177,7 @@ h1 span{color:var(--green)}
     ['7'],['8'],['9'],['*','op','×'],
     ['4'],['5'],['6'],['-','op','−'],
     ['1'],['2'],['3'],['+','op','+'],
-    ['0'],['.'],['⌫','fn'],['=','eq']
+    ['0'],['.','',','],['⌫','fn'],['=','eq']
   ];
   var keys=$('keys');
   layout.forEach(function(k){
@@ -200,6 +214,26 @@ h1 span{color:var(--green)}
     else if(k==='Backspace')press('⌫');
     else if(k==='Escape'||k==='Delete')press('C');
   });
+
+  var ICON_COPY='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>', ICON_OK='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>', copyTimer;
+  $('copy').onclick=function(){
+    if(!copyVal)return;
+    var btn=this;
+    function done(){
+      btn.classList.add('ok');btn.innerHTML=ICON_OK;btn.title='¡Copiado!';
+      clearTimeout(copyTimer);
+      copyTimer=setTimeout(function(){btn.classList.remove('ok');btn.innerHTML=ICON_COPY;btn.title='Copiar monto'},1500);
+    }
+    function fallback(){
+      var t=document.createElement('textarea');
+      t.value=copyVal;t.style.position='fixed';t.style.opacity='0';
+      document.body.appendChild(t);t.select();
+      try{if(document.execCommand('copy'))done()}catch(e){}
+      document.body.removeChild(t);
+    }
+    if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(copyVal).then(done,fallback)}
+    else{fallback()}
+  };
 
   selectTab(store.get('cur')==='eur'?'eur':'usd');
 })();
