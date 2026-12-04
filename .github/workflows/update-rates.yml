@@ -1,0 +1,144 @@
+name: Actualizar tasas BCV
+
+on:
+  schedule:
+    - cron: "30 21 * * 1-5"   # 5:30 pm Venezuela (el BCV publica en la tarde)
+    - cron: "0 0 * * 2-6"     # 8:00 pm Venezuela (segundo intento)
+    - cron: "0 11 * * 1-5"    # 7:00 am Venezuela (respaldo de la manana)
+  workflow_dispatch:           # permite ejecutarlo a mano desde la pestana Actions
+
+permissions:
+  contents: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar librerias
+        run: pip install requests beautifulsoup4
+
+      - name: Leer la tasa del BCV
+        run: |
+          cat > update_rates.py <<'PY'
+          import json, os, re, sys, time, datetime
+          import requests, urllib3
+          from bs4 import BeautifulSoup
+
+          urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+          URL = "https://www.bcv.org.ve/"
+          OUT = "rates.json"
+          HEADERS = {
+              "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+              "Accept-Language": "es-VE,es;q=0.9",
+          }
+
+
+          def to_number(text):
+              t = re.sub(r"[^\d.,]", "", text)
+              return float(t.replace(".", "").replace(",", "."))
+
+
+          def parse(html):
+              soup = BeautifulSoup(html, "html.parser")
+              vals = {}
+              for key, ident in (("usd", "dolar"), ("eur", "euro")):
+                  box = soup.find(id=ident)
+                  strong = box.find("strong") if box else None
+                  if strong is None:
+                      raise ValueError("No se encontro la tasa de " + key)
+                  vals[key] = to_number(strong.get_text())
+              if not (1 < vals["usd"] < 10000000 and 1 < vals["eur"] < 10000000):
+                  raise ValueError("Valores fuera de rango: %r" % vals)
+              if not (0.5 < vals["eur"] / vals["usd"] < 2):
+                  raise ValueError("Relacion euro/dolar sospechosa: %r" % vals)
+              iso, texto = "", ""
+              span = soup.select_one("span.date-display-single")
+              if span is not None:
+                  texto = " ".join(span.get_text().split())
+                  m = re.match(r"(\d{4}-\d{2}-\d{2})", span.get("content", ""))
+                  iso = m.group(1) if m else ""
+              return {"usd": vals["usd"], "eur": vals["eur"],
+                      "fecha_valor": iso, "fecha_valor_texto": texto}
+
+
+          def fetch():
+              last = None
+              for _ in range(4):
+                  try:
+                      r = requests.get(URL, headers=HEADERS, timeout=40, verify=False)
+                      r.raise_for_status()
+                      return r.text
+                  except Exception as e:
+                      last = e
+                      time.sleep(10)
+              raise last
+
+
+          def caracas_today():
+              now = datetime.datetime.now(datetime.timezone.utc)
+              return (now - datetime.timedelta(hours=4)).strftime("%Y-%m-%d")
+
+
+          def main():
+              new = parse(fetch())
+              day = new["fecha_valor"] or caracas_today()
+              old = None
+              if os.path.exists(OUT):
+                  try:
+                      old = json.load(open(OUT, encoding="utf-8"))
+                  except Exception:
+                      old = None
+              hist = {}
+              if old:
+                  hist = dict(old.get("historial") or {})
+                  if not hist and old.get("fecha_valor") and old.get("usd") and old.get("eur"):
+                      hist[old["fecha_valor"]] = {"usd": old["usd"], "eur": old["eur"]}
+              entry = {"usd": new["usd"], "eur": new["eur"]}
+              if hist.get(day) == entry:
+                  print("Sin cambios:", day, entry)
+                  return
+              hist[day] = entry
+              hist = {k: hist[k] for k in sorted(hist)[-60:]}
+              last = max(hist)
+              out = {
+                  "usd": hist[last]["usd"],
+                  "eur": hist[last]["eur"],
+                  "fecha_valor": last,
+                  "actualizado": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                  "historial": hist,
+              }
+              with open(OUT, "w", encoding="utf-8") as f:
+                  json.dump(out, f, ensure_ascii=False, indent=2)
+                  f.write("\n")
+              print("Actualizado:", day, entry)
+
+
+          if __name__ == "__main__":
+              try:
+                  main()
+              except Exception as e:
+                  print("ERROR:", e)
+                  sys.exit(1)
+          PY
+          python update_rates.py
+
+      - name: Guardar cambios si hubo tasa nueva
+        run: |
+          rm -f update_rates.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add rates.json
+          if git diff --cached --quiet; then
+            echo "Sin cambios"
+          else
+            git commit -m "Actualizar tasas BCV"
+            git push
+          fi
