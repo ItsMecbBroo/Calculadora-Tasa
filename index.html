@@ -42,6 +42,11 @@ h1 span{color:var(--green)}
 #t-calle{color:var(--yel)}
 #t-calle[aria-selected="true"]{background:var(--yel-bg);color:var(--yel-ink)}
 body[data-cur="calle"] .rate:focus-within{border-color:var(--yel-bg)}
+.wk{display:flex;gap:8px;flex-wrap:wrap;margin:-4px 0 0}
+.wk[hidden]{display:none}
+.wk span{flex-basis:100%;color:var(--muted);font-size:.8rem;padding-left:4px}
+.wk button{flex:1;min-width:0;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:12px;padding:11px 6px;font-size:.9rem;font-weight:600;cursor:pointer;white-space:nowrap;touch-action:manipulation}
+.wk button.on{background:var(--green);border-color:var(--green);color:var(--green-text)}
 .rate{display:flex;align-items:center;gap:10px;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:10px 14px}
 .rate label{color:var(--muted);font-size:.9rem;white-space:nowrap}
 .rate input{flex:1;min-width:0;border:0;background:transparent;color:var(--text);font-size:1.25rem;font-weight:600;text-align:right;outline:none}
@@ -89,6 +94,8 @@ body[data-cur="calle"] .rate:focus-within{border-color:var(--yel-bg)}
   </div>
 
   <div class="src"><span id="src"></span><button type="button" id="useAuto" hidden>Usar tasa BCV</button></div>
+
+  <div class="wk" id="wk" hidden><span>Es fin de semana: elige qué tasa usar</span><button type="button" id="wk-next"></button><button type="button" id="wk-cur"></button></div>
 
   <section class="screen" aria-live="polite">
     <div class="expr" id="expr"></div>
@@ -255,25 +262,48 @@ body[data-cur="calle"] .rate:focus-within{border-color:var(--yel-bg)}
   /* Tasa oficial automatica: rates.json lo actualiza GitHub cada dia */
   var auto=null, srcMode={usd:'',eur:''};
   function fmt4(n){var p=n.toFixed(4).split('.');return p[0].replace(/\B(?=(\d{3})+(?!\d))/g,'.')+','+p[1]}
+  function sel(){return auto.weekend&&auto.choice==='next'?auto.next:auto.cur}
+  function shortDay(iso){
+    try{
+      var t=new Date(iso+'T12:00:00').toLocaleDateString('es-VE',{weekday:'long',day:'numeric',month:'short'}).replace(/[.,]/g,'');
+      return t.charAt(0).toUpperCase()+t.slice(1);
+    }catch(e){return iso}
+  }
+  function updateWk(){
+    var show=!!(auto&&auto.weekend&&cur!=='calle');
+    $('wk').hidden=!show;
+    if(!show)return;
+    $('wk-next').textContent=shortDay(auto.next.iso);
+    $('wk-cur').textContent=shortDay(auto.cur.iso);
+    $('wk-next').className=auto.choice==='next'?'on':'';
+    $('wk-cur').className=auto.choice==='cur'?'on':'';
+  }
   function setSrc(m){
     var t='',showBtn=false;
     if(cur==='calle'){t='Tasa manual · colócala tú (precio calle)'}
     else{
       if(m)srcMode[cur]=m;
-      if(m==='auto'&&auto){t='Tasa oficial BCV · fecha valor: '+auto.fecha+(auto.next?' (ya publicada la del '+auto.next+')':'')}
+      if(m==='auto'&&auto){
+        t='Tasa oficial BCV · fecha valor: '+sel().fecha;
+        if(!auto.weekend&&auto.next)t+=' (ya publicada la del '+auto.next.fecha+')';
+      }
       else if(m==='manual'){t='Tasa manual';showBtn=!!auto}
       else if(m==='offline'){t='No se pudo actualizar; usando la última tasa guardada.'}
     }
     $('src').textContent=t;
     $('useAuto').hidden=!showBtn;
+    updateWk();
   }
   function applyAuto(){
     if(!auto)return;
-    rates.usd=fmt4(auto.usd);rates.eur=fmt4(auto.eur);
+    var r=sel();
+    rates.usd=fmt4(r.usd);rates.eur=fmt4(r.eur);
     store.set('rate_usd',rates.usd);store.set('rate_eur',rates.eur);
     srcMode.usd=srcMode.eur='auto';
     $('rate').value=rates[cur];render();setSrc('auto');
   }
+  $('wk-next').onclick=function(){auto.choice='next';store.set('wk_pick','');applyAuto()};
+  $('wk-cur').onclick=function(){auto.choice='cur';store.set('wk_pick',auto.next.iso+':cur');applyAuto()};
   $('useAuto').onclick=applyAuto;
   $('rate').addEventListener('focus',function(){
     var el=this;setTimeout(function(){try{el.select()}catch(e){}},0);
@@ -286,26 +316,36 @@ body[data-cur="calle"] .rate:focus-within{border-color:var(--yel-bg)}
     try{return new Date(iso+'T12:00:00').toLocaleDateString('es-VE',{weekday:'long',day:'numeric',month:'long'})}
     catch(e){return iso}
   }
+  function isWeekend(){
+    try{
+      var w=new Intl.DateTimeFormat('en-US',{timeZone:'America/Caracas',weekday:'short'}).format(new Date());
+      return w==='Sat'||w==='Sun';
+    }catch(e){var d=new Date(Date.now()-4*3600*1000).getUTCDay();return d===0||d===6}
+  }
   function pickRate(d,today){
     var h=d.historial;
     if(!h||typeof h!=='object'){
       if(!(d.usd>0))return null;
       h={};h[d.fecha_valor||today]={usd:d.usd,eur:d.eur};
     }
-    var days=Object.keys(h).sort(),cur=null,next='',i;
+    var days=Object.keys(h).sort(),cur=null,nxt='',i;
     for(i=0;i<days.length;i++){if(days[i]<=today)cur=days[i]}
     if(!cur)cur=days[0];
     if(!cur)return null;
-    for(i=0;i<days.length;i++){if(days[i]>cur){next=days[i];break}}
-    return {usd:parseFloat(h[cur].usd),eur:parseFloat(h[cur].eur),fecha:dayLabel(cur),next:next?dayLabel(next):''};
+    for(i=0;i<days.length;i++){if(days[i]>cur){nxt=days[i];break}}
+    function mk(iso){return {iso:iso,usd:parseFloat(h[iso].usd),eur:parseFloat(h[iso].eur),fecha:dayLabel(iso)}}
+    return {cur:mk(cur),next:nxt?mk(nxt):null};
   }
   function loadAuto(){
     fetch('rates.json?t='+Date.now(),{cache:'no-store'})
       .then(function(r){if(!r.ok)throw new Error('http');return r.json()})
       .then(function(d){
-        var a=pickRate(d,caracasToday());
-        if(!a||!(a.usd>0)||!(a.eur>0))throw new Error('data');
-        auto=a;applyAuto();
+        var r=pickRate(d,caracasToday());
+        if(!r||!(r.cur.usd>0)||!(r.cur.eur>0))throw new Error('data');
+        var wk=isWeekend()&&!!r.next&&r.next.usd>0&&r.next.eur>0;
+        auto={cur:r.cur,next:r.next,weekend:wk,choice:'cur'};
+        if(wk)auto.choice=(store.get('wk_pick')===r.next.iso+':cur')?'cur':'next';
+        applyAuto();
       })
       .catch(function(){var m=(rates.usd||rates.eur)?'offline':'';srcMode.usd=srcMode.eur=m;setSrc(m)});
   }
