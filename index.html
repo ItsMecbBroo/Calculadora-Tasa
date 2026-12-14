@@ -99,7 +99,7 @@ body[data-cur="calle"] .rate:focus-within{border-color:var(--yel-bg)}
 
   <div class="src"><span id="src"></span><button type="button" id="useAuto" hidden>Usar tasa BCV</button></div>
 
-  <div class="wk" id="wk" hidden><span>Es fin de semana: elige qué tasa usar</span><button type="button" id="wk-next"></button><button type="button" id="wk-cur"></button></div>
+  <div class="wk" id="wk" hidden><span id="wk-title">Es fin de semana: elige qué tasa usar</span><button type="button" id="wk-next"></button><button type="button" id="wk-cur"></button></div>
 
   <section class="screen" aria-live="polite">
     <div class="mode"><button class="swap" id="swap" type="button" aria-label="Invertir la conversión"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4L3 8l4 4"/><path d="M3 8h14"/><path d="M17 20l4-4-4-4"/><path d="M21 16H7"/></svg><span id="swap-txt"></span></button></div>
@@ -283,6 +283,7 @@ body[data-cur="calle"] .rate:focus-within{border-color:var(--yel-bg)}
     var show=!!(auto&&auto.weekend&&cur!=='calle');
     $('wk').hidden=!show;
     if(!show)return;
+    $('wk-title').textContent=isWeekend()?'Es fin de semana: elige qué tasa usar':'Hoy es feriado: elige qué tasa usar';
     $('wk-next').textContent=shortDay(auto.next.iso);
     $('wk-cur').textContent=shortDay(auto.cur.iso);
     $('wk-next').className=auto.choice==='next'?'on':'';
@@ -350,9 +351,10 @@ body[data-cur="calle"] .rate:focus-within{border-color:var(--yel-bg)}
     fetch('rates.json?t='+Date.now(),{cache:'no-store'})
       .then(function(r){if(!r.ok)throw new Error('http');return r.json()})
       .then(function(d){
-        var r=pickRate(d,caracasToday());
+        var today=caracasToday();
+        var r=pickRate(d,today);
         if(!r||!(r.cur.usd>0)||!(r.cur.eur>0))throw new Error('data');
-        var wk=isWeekend()&&!!r.next&&r.next.usd>0&&r.next.eur>0;
+        var wk=r.cur.iso<today&&!!r.next&&r.next.usd>0&&r.next.eur>0;
         auto={cur:r.cur,next:r.next,weekend:wk,choice:'cur'};
         if(wk)auto.choice=(store.get('wk_pick')===r.next.iso+':cur')?'cur':'next';
         applyAuto();
