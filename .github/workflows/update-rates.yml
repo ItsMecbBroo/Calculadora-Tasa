@@ -2,9 +2,11 @@ name: Actualizar tasas BCV
 
 on:
   schedule:
-    - cron: "30 21 * * 1-5"   # 5:30 pm Venezuela (el BCV publica en la tarde)
-    - cron: "0 0 * * 2-6"     # 8:00 pm Venezuela (segundo intento)
-    - cron: "0 11 * * 1-5"    # 7:00 am Venezuela (respaldo de la manana)
+    # Tarde y noche en Venezuela (5:00 pm a 11:00 pm): el BCV publica la tasa del dia siguiente
+    - cron: "0,30 21-23 * * 1-5"   # 5:00 pm a 7:30 pm, cada 30 minutos
+    - cron: "0,30 0-2 * * 2-6"     # 8:00 pm a 10:30 pm, cada 30 minutos
+    - cron: "0 3 * * 2-6"          # 11:00 pm
+    - cron: "0 11 * * 1-5"         # 7:00 am (respaldo de la manana)
   workflow_dispatch:           # permite ejecutarlo a mano desde la pestana Actions
 
 permissions:
